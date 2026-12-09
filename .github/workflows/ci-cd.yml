@@ -1,0 +1,167 @@
+name: CI/CD Pipeline
+
+on:
+    pull_request:
+        branches:
+            - main
+            - develop
+    workflow_dispatch:
+
+permissions:
+    contents: read
+    pull-requests: write
+
+env:
+    JAVA_VERSION: "21"
+    NODE_VERSION: "20"
+
+jobs:
+    build-and-test:
+        name: Build, Lint, and Test
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v4
+
+            # Backend Setup
+            - name: Set up JDK ${{ env.JAVA_VERSION }}
+              uses: actions/setup-java@v4
+              with:
+                  distribution: "temurin"
+                  java-version: ${{ env.JAVA_VERSION }}
+                  cache: "maven"
+
+            # Frontend Setup
+            - name: Set up Node.js ${{ env.NODE_VERSION }}
+              uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: "npm"
+                  cache-dependency-path: frontend/package-lock.json
+
+            # Backend Build and Test
+            - name: Build Backend
+              run: |
+                  cd backend
+                  mvn clean compile
+
+            - name: Run Backend Tests with Coverage
+              run: |
+                  cd backend
+                  mvn test
+
+            - name: Upload Backend Coverage Report
+              uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: backend-coverage-report
+                  path: backend/target/site/jacoco/
+                  retention-days: 30
+
+            - name: Upload Backend Test Results
+              uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: backend-test-results
+                  path: backend/target/surefire-reports/
+                  retention-days: 30
+
+            # Frontend Build and Test
+            - name: Install Frontend Dependencies
+              run: |
+                  cd frontend
+                  npm ci
+
+            - name: Lint Frontend
+              run: |
+                  cd frontend
+                  npm run lint
+
+            - name: Build Frontend
+              run: |
+                  cd frontend
+                  npm run build
+
+            - name: Run Frontend Tests with Coverage
+              run: |
+                  cd frontend
+                  npm test -- --coverage --run
+
+            - name: Check Frontend Coverage
+              run: |
+                  cd frontend
+                  COVERAGE=$(grep -oP '"statements":\s*\{\s*"total":\s*\d+,\s*"covered":\s*\d+,\s*"skipped":\s*\d+,\s*"pct":\s*\K[\d.]+' coverage/coverage-summary.json | head -1)
+                  echo "Frontend Coverage: ${COVERAGE}%"
+                  COVERAGE_INT=$(echo $COVERAGE | cut -d. -f1)
+                  if [ "$COVERAGE_INT" -lt 60 ]; then
+                    echo "::error::Frontend coverage is ${COVERAGE}%, minimum is 60%"
+                    exit 1
+                  fi
+
+            - name: Upload Frontend Coverage Report
+              uses: actions/upload-artifact@v4
+              if: always()
+              with:
+                  name: frontend-coverage-report
+                  path: frontend/coverage/
+                  retention-days: 30
+
+            - name: Comment PR with Coverage
+              if: github.event_name == 'pull_request'
+              uses: actions/github-script@v7
+              with:
+                  script: |
+                      const fs = require('fs');
+
+                      let backendCoverage = 'N/A';
+                      let frontendCoverage = 'N/A';
+
+                      // Read backend coverage (if available)
+                      try {
+                        if (fs.existsSync('backend/target/site/jacoco/index.html')) {
+                          const backendHtml = fs.readFileSync('backend/target/site/jacoco/index.html', 'utf8');
+                          const backendMatch = backendHtml.match(/<tfoot><tr><td>Total<\/td>.*?<td class="ctr2"[^>]*>(\d+)%/);
+                          backendCoverage = backendMatch ? backendMatch[1] : 'N/A';
+                        }
+                      } catch (e) {
+                        console.log('Could not read backend coverage:', e.message);
+                      }
+
+                      // Read frontend coverage (if available)
+                      try {
+                        if (fs.existsSync('frontend/coverage/coverage-summary.json')) {
+                          const frontendSummary = JSON.parse(fs.readFileSync('frontend/coverage/coverage-summary.json', 'utf8'));
+                          frontendCoverage = frontendSummary.total.statements.pct.toFixed(1);
+                        }
+                      } catch (e) {
+                        console.log('Could not read frontend coverage:', e.message);
+                      }
+
+                      const comment = `## 📊 Test Coverage Report
+
+                      | Component | Coverage | Status |
+                      |-----------|----------|--------|
+                      | Backend | ${backendCoverage}% | ${backendCoverage !== 'N/A' && backendCoverage >= 60 ? '✅' : backendCoverage !== 'N/A' ? '❌' : '⏭️'} |
+                      | Frontend | ${frontendCoverage}% | ${frontendCoverage !== 'N/A' && frontendCoverage >= 60 ? '✅' : frontendCoverage !== 'N/A' ? '❌' : '⏭️'} |
+
+                      **Minimum Required:** 60%
+
+                      ✅ Coverage checks are enforced by Maven/Vitest and the build will fail if below threshold.
+                      
+                      📈 [View detailed reports in the workflow artifacts](#)
+                      `;
+
+                      const marker = '<!-- coverage-report -->';
+                      const body = `${marker}\n${comment}`;
+                      const { data: comments } = await github.rest.issues.listComments({
+                        ...context.repo,
+                        issue_number: context.issue.number,
+                        per_page: 100
+                      });
+                      const existing = comments.find((c) => c.body.includes(marker));
+                      if (existing) {
+                        await github.rest.issues.updateComment({ ...context.repo, comment_id: existing.id, body });
+                      } else {
+                        await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+                      }

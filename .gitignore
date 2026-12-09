@@ -1,0 +1,59 @@
+# Backend (Maven)
+backend/target/
+backend/*.jar
+backend/*.war
+backend/*.ear
+backend/.mvn/
+backend/mvnw
+backend/mvnw.cmd
+
+# Frontend (Node)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/.env
+frontend/.env.local
+frontend/.env.production
+
+# IDE
+.idea/
+.vscode/
+*.iml
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Plan files
+plan-*
+
+# Logs
+*.log
+
+# Test coverage reports
+backend/target/site/jacoco/
+frontend/coverage/
+
+# Deployment
+.deployment-info.md
+*.pkg
+
+# Private inventory (contains personal domain/email data)
+IONOS-INVENTORY.md
+migadu-dns-records.csv
+
+# Temporary documentation
+doc/temp/
+
+# Proton Drive conflict copies
+*# Edit conflict*
+*# Name clash*
+
+# Personal migration notes (go into separate infra repo)
+instructions.msg
+bind/
+INFRASTRUCTURE-MIGRATION.md
+MIGRATION-TASKS.md
+IONOS-INVENTORY.md
